@@ -6,9 +6,9 @@ Bases de dados necessárias:
 obs: a integração pode ser feita pelo código de município do IBGE, comum às bases
 
 Formulamos as seguintes três perguntas:
-1- A chuva no dia da eleição altera a abstenção municipal quando comparado o mesmo município em eleições distintas e com municípios distintos da mesma região?
-2- O efeito da chuva depende do perfil do município (grau de urbanização, renda, escolaridade, ...)?
-3- É possível identificar grupos de municípios com sensibilidade distinta à chuva? Quais características socioeconômicas os distinguem?
+1. A chuva no dia da eleição altera a abstenção municipal quando comparado o mesmo município em eleições distintas e com municípios distintos da mesma região?
+2. O efeito da chuva depende do perfil do município (grau de urbanização, renda, escolaridade, ...)?
+3. É possível identificar grupos de municípios com sensibilidade distinta à chuva? Quais características socioeconômicas os distinguem?
 
 
 
