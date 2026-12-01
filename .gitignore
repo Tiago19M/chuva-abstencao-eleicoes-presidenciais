@@ -1,1 +1,48 @@
-testes
+# ==========================================
+# 1. Dados Brutos e Arquivos Meteorológicos
+# ==========================================
+dados/raw/
+*.grib2
+*.idx
+
+# Garante que os 8 .parquet tratados sejam versionados
+!dados/processado/
+!dados/processado/*.parquet
+
+# ==========================================
+# 2. Ambientes Virtuais e Cache Python
+# ==========================================
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# ==========================================
+# 3. Jupyter Notebook
+# ==========================================
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
+# ==========================================
+# 4. Credenciais, Chaves e Streamlit Secrets
+# ==========================================
+.env
+.env.*
+*.pem
+*.key
+*credentials*.json
+*service_account*.json
+.streamlit/secrets.toml
+
+# ==========================================
+# 5. Editores e Sistema Operacional
+# ==========================================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

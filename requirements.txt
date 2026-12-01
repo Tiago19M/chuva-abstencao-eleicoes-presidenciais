@@ -1,0 +1,14 @@
+pandas==2.3.3
+numpy==2.5.5
+pyarrow==26.0.1
+geopandas==1.2.0
+geobr==2.1.1
+duckdb==1.5.6
+requests==2.34.2
+scipy==1.18.1
+statsmodels==0.15.0
+scikit-learn==1.9.1
+matplotlib==3.11.2
+seaborn==0.13.2
+basedosdados==2.0.3
+xarray==2026.9.0

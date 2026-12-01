@@ -11,8 +11,5 @@ Formulamos as seguintes três perguntas:
 3. É possível identificar grupos de municípios com sensibilidade distinta à chuva? Quais características socioeconômicas os distinguem?
 
 
-
-
 Ideias até o momento:
 * A base do CPTEC vai fornecer informações do tempo local em grades de 10x10km, então, para determinar o tempo num local de votação, podemos utilizar um centróide no município e atribuir as informações da grade mais próxima a ele.
-
