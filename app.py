@@ -14,6 +14,8 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+PLOTLY_CONFIG = {"displaylogo": False}
+
 # ==============================================================================
 # 2. CARREGAMENTO E PREPARAÇÃO DOS DADOS (COM CACHE)
 # ==============================================================================
@@ -25,12 +27,25 @@ def carregar_dados() -> pd.DataFrame:
     df = pd.read_parquet(base_dir / "abstencoes_chuva_ibge.parquet")
     df["id_municipio"] = df["id_municipio"].astype(str).str.strip()
 
-    # Padronização de datas, ano, turno e região
-    df["data_eleicao_str"] = df["data_eleicao"].astype(str)
+    # Padronização de datas, ano e turno (funciona para 2018, 2020, 2022, 2026+)
+    df["data_eleicao_str"] = df["data_eleicao"].astype(str).str.slice(0, 10)
     df["ano"] = df["data_eleicao_str"].str.slice(0, 4)
 
-    datas_2_turno = {"2018-10-28", "2020-11-29", "2022-10-30"}
-    df["turno"] = np.where(df["data_eleicao_str"].isin(datas_2_turno), "2º Turno", "1º Turno")
+    if "turno" in df.columns:
+        df["turno"] = (
+            df["turno"]
+            .astype(str)
+            .str.strip()
+            .replace({
+                "1": "1º Turno",
+                "2": "2º Turno",
+                "1.0": "1º Turno",
+                "2.0": "2º Turno",
+            })
+        )
+    else:
+        ordem_datas = df.groupby("ano")["data_eleicao_str"].rank(method="dense")
+        df["turno"] = np.where(ordem_datas == 2, "2º Turno", "1º Turno")
 
     mapa_regiao = {
         1: "Norte",
@@ -42,11 +57,33 @@ def carregar_dados() -> pd.DataFrame:
     df["regiao"] = df["code_region"].map(mapa_regiao).fillna("Não informado")
     df["pp_abstencao"] = df["taxa_abstencao"] * 100
 
+    # Garante colunas logarítmicas caso não estejam materializadas no parquet
+    if "log_pib_per_capita" not in df.columns and "pib_per_capita" in df.columns:
+        df["log_pib_per_capita"] = np.log1p(df["pib_per_capita"].clip(lower=0))
+    if "log_densidade" not in df.columns and "densidade_demografica" in df.columns:
+        df["log_densidade"] = np.log1p(df["densidade_demografica"].clip(lower=0))
+
     # Adiciona os grupos (Clusters K-Means)
     clusters_path = base_dir / "municipios_clusters.parquet"
     if clusters_path.exists():
-        df_clusters = pd.read_parquet(clusters_path)[["id_municipio", "cluster_nome", "sensibilidade_chuva"]]
+        df_clusters = pd.read_parquet(clusters_path)
         df_clusters["id_municipio"] = df_clusters["id_municipio"].astype(str).str.strip()
+
+        if "cluster_nome" not in df_clusters.columns and "cluster" in df_clusters.columns:
+            df_clusters["cluster_nome"] = "Cluster " + df_clusters["cluster"].astype(str)
+
+        col_sens = next(
+            (c for c in ["sensibilidade_chuva", "beta_eb", "sensibilidade"] if c in df_clusters.columns),
+            None,
+        )
+        cols_merge = ["id_municipio", "cluster_nome"] + ([col_sens] if col_sens else [])
+        df_clusters = df_clusters[cols_merge].drop_duplicates(subset=["id_municipio"])
+
+        if col_sens and col_sens != "sensibilidade_chuva":
+            df_clusters = df_clusters.rename(columns={col_sens: "sensibilidade_chuva"})
+        elif not col_sens:
+            df_clusters["sensibilidade_chuva"] = np.nan
+
         df = df.merge(df_clusters, on="id_municipio", how="left")
         df["cluster_nome"] = df["cluster_nome"].fillna("Sem cluster")
     else:
@@ -66,13 +103,14 @@ def carregar_dados() -> pd.DataFrame:
         )
     else:
         import geopandas as gpd
+
         gdf_cent = gpd.read_parquet(cent_path)
         gdf_cent["id_municipio"] = gdf_cent["id_municipio"].astype(str).str.strip()
         gdf_cent["lon"] = gdf_cent.geometry.x
         gdf_cent["lat"] = gdf_cent.geometry.y
         cent = pd.DataFrame(gdf_cent[["id_municipio", "lat", "lon"]])
 
-    df = df.merge(cent, on="id_municipio", how="left")
+    df = df.merge(cent.drop_duplicates(subset=["id_municipio"]), on="id_municipio", how="left")
     return df
 
 
@@ -129,9 +167,10 @@ st.divider()
 # ==============================================================================
 # 5. ABAS EXPLORATÓRIAS
 # ==============================================================================
-aba_mapa, aba_analise, aba_dados = st.tabs([
+aba_mapa, aba_analise, aba_clusters, aba_dados = st.tabs([
     "🗺️ Panorama Geográfico",
     "📊 Cruzamento de Variáveis",
+    "🎯 Comparação de Clusters",
     "📋 Tabela & Exportação",
 ])
 
@@ -178,20 +217,25 @@ with aba_mapa:
     col_viz_mapa, col_viz_rank = st.columns([3, 2])
 
     with col_viz_mapa:
+        df_mapa["pib_fmt"] = df_mapa["pib_per_capita"].apply(
+            lambda x: f"R$ {x:,.0f}".replace(",", ".") if pd.notna(x) else "Não informado"
+        )
+
         fig_mapa = px.scatter_map(
             df_mapa,
             lat="lat",
             lon="lon",
             color=col_cor,
             hover_name="name_muni",
-            hover_data={
-                "sigla_uf": True,
-                "pp_abstencao": ":.2f",
-                "chuva_mm": ":.1f",
-                "pib_per_capita": ":,.0f",
-                "cluster_nome": True,
-                "lat": False,
-                "lon": False,
+            custom_data=["sigla_uf", "pp_abstencao", "chuva_mm", "pib_fmt", "cluster_nome"],
+            labels={
+                "pp_abstencao": "Abstenção (%)",
+                "chuva_mm": "Chuva (mm)",
+                "taxa_urbanizacao": "Urbanização (%)",
+                "pib_per_capita": "PIB per capita (R$)",
+                "taxa_alfabetizacao": "Alfabetização (%)",
+                "densidade_demografica": "Densidade (hab/km²)",
+                "cluster_nome": "Cluster",
             },
             color_continuous_scale="Viridis" if col_cor != "cluster_nome" else None,
             map_style="carto-positron",
@@ -200,9 +244,22 @@ with aba_mapa:
             height=540,
             title=f"Distribuição Espacial — {label_cor}",
         )
-        fig_mapa.update_traces(marker={"size": 6, "opacity": 0.8})
-        fig_mapa.update_layout(margin={"r": 0, "t": 40, "l": 0, "b": 0})
-        st.plotly_chart(fig_mapa, use_container_width=True)
+        fig_mapa.update_traces(
+            marker={"size": 6, "opacity": 0.8},
+            hovertemplate=(
+                "<b>%{hovertext} - %{customdata[0]}</b><br><br>"
+                "Abstenção média: <b>%{customdata[1]:.2f}%</b><br>"
+                "Precipitação média: <b>%{customdata[2]:.1f} mm</b><br>"
+                "PIB per capita: <b>%{customdata[3]}</b><br>"
+                "Grupo: <b>%{customdata[4]}</b>"
+                "<extra></extra>"
+            ),
+        )
+        fig_mapa.update_layout(
+            margin={"r": 0, "t": 65, "l": 0, "b": 0},
+            title={"y": 0.96, "yanchor": "top"},
+        )
+        st.plotly_chart(fig_mapa, use_container_width=True, config=PLOTLY_CONFIG)
 
     with col_viz_rank:
         if col_cor == "cluster_nome":
@@ -229,8 +286,11 @@ with aba_mapa:
                 title=f"Top 15 ({ordem_rank}) — {label_cor}",
                 height=540,
             )
-        fig_rank.update_layout(margin={"r": 10, "t": 40, "l": 10, "b": 10})
-        st.plotly_chart(fig_rank, use_container_width=True)
+        fig_rank.update_layout(
+            margin={"r": 10, "t": 75, "l": 10, "b": 10},
+            title={"y": 0.96, "yanchor": "top"},
+        )
+        st.plotly_chart(fig_rank, use_container_width=True, config=PLOTLY_CONFIG)
 
 # ------------------------------------------------------------------------------
 # ABA 2: CRUZAMENTO DE VARIÁVEIS (TEMPORAL E SOCIOECONÔMICO)
@@ -256,7 +316,8 @@ with aba_analise:
             text_auto=".2f",
             labels={"ano": "Ano", "pp_abstencao": "Abstenção Média (%)", "turno": "Turno"},
         )
-        st.plotly_chart(fig_tempo, use_container_width=True)
+        fig_tempo.update_layout(margin={"r": 10, "t": 45, "l": 10, "b": 10})
+        st.plotly_chart(fig_tempo, use_container_width=True, config=PLOTLY_CONFIG)
 
     with col_dir:
         st.subheader("Exploração Livre entre Indicadores")
@@ -273,7 +334,6 @@ with aba_analise:
         eixo_y = c_y.selectbox("Eixo Y", list(vars_num.keys()), index=1)
         cor_disp = c_c.selectbox("Cor", ["regiao", "cluster_nome", "turno"], index=0)
 
-        # Amostragem leve apenas se houver muitos pontos, preservando fluidez no navegador
         df_scatter = df_filtrado if len(df_filtrado) <= 6000 else df_filtrado.sample(6000, random_state=42)
 
         fig_scatter = px.scatter(
@@ -285,10 +345,156 @@ with aba_analise:
             hover_name="name_muni",
             labels={vars_num[eixo_x]: eixo_x, vars_num[eixo_y]: eixo_y},
         )
-        st.plotly_chart(fig_scatter, use_container_width=True)
+        fig_scatter.update_layout(margin={"r": 10, "t": 45, "l": 10, "b": 10})
+        st.plotly_chart(fig_scatter, use_container_width=True, config=PLOTLY_CONFIG)
 
 # ------------------------------------------------------------------------------
-# ABA 3: TABELA E EXPORTAÇÃO
+# ABA 3: COMPARAÇÃO DE CLUSTERS (K-MEANS)
+# ------------------------------------------------------------------------------
+with aba_clusters:
+    st.markdown(
+        "Os **clusters** representam perfis municipais identificados via **K-Means (k = 4)** "
+        "a partir de indicadores socioeconômicos do IBGE e da sensibilidade individual da abstenção à chuva."
+    )
+
+    # Consolida um registro por município dentro do recorte filtrado
+    df_muni_cluster = (
+        df_filtrado.groupby(["id_municipio", "name_muni", "sigla_uf", "cluster_nome"], as_index=False)
+        .agg(
+            pp_abstencao=("pp_abstencao", "mean"),
+            chuva_mm=("chuva_mm", "mean"),
+            sensibilidade_chuva=("sensibilidade_chuva", "first"),
+            taxa_urbanizacao=("taxa_urbanizacao", "first"),
+            pib_per_capita=("pib_per_capita", "first"),
+            taxa_alfabetizacao=("taxa_alfabetizacao", "first"),
+            densidade_demografica=("densidade_demografica", "first"),
+            pop_total=("pop_total", "first"),
+        )
+        .sort_values("cluster_nome")
+    )
+
+    # Tabela resumo das médias por grupo
+    resumo_clusters = (
+        df_muni_cluster.groupby("cluster_nome", as_index=False)
+        .agg(
+            municipios=("id_municipio", "count"),
+            abstencao_media=("pp_abstencao", "mean"),
+            chuva_media=("chuva_mm", "mean"),
+            sensibilidade_media=("sensibilidade_chuva", "mean"),
+            urbanizacao_media=("taxa_urbanizacao", "mean"),
+            pib_pc_medio=("pib_per_capita", "mean"),
+            alfabetizacao_media=("taxa_alfabetizacao", "mean"),
+            densidade_media=("densidade_demografica", "mean"),
+        )
+        .sort_values("cluster_nome")
+    )
+
+    st.subheader("Síntese Média por Grupo Municipal")
+    st.dataframe(
+        resumo_clusters.rename(
+            columns={
+                "cluster_nome": "Cluster",
+                "municipios": "Municípios",
+                "abstencao_media": "Abstenção (%)",
+                "chuva_media": "Chuva Média (mm)",
+                "sensibilidade_media": "Sensibilidade à Chuva (p.p.)",
+                "urbanizacao_media": "Urbanização (%)",
+                "pib_pc_medio": "PIB per capita (R$)",
+                "alfabetizacao_media": "Alfabetização (%)",
+                "densidade_media": "Densidade (hab/km²)",
+            }
+        ).style.format(
+            {
+                "Municípios": "{:,.0f}",
+                "Abstenção (%)": "{:.2f}",
+                "Chuva Média (mm)": "{:.2f}",
+                "Sensibilidade à Chuva (p.p.)": "{:+.3f}",
+                "Urbanização (%)": "{:.1f}",
+                "PIB per capita (R$)": "R$ {:,.0f}",
+                "Alfabetização (%)": "{:.1f}",
+                "Densidade (hab/km²)": "{:.1f}",
+            },
+            na_rep="—",
+        ),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    col_c1, col_c2 = st.columns(2)
+
+    with col_c1:
+        opcoes_box = {
+            "Taxa de Abstenção (%)": "pp_abstencao",
+            "Taxa de Urbanização (%)": "taxa_urbanizacao",
+            "PIB per capita (R$)": "pib_per_capita",
+            "Taxa de Alfabetização (%)": "taxa_alfabetizacao",
+            "Densidade Demográfica (hab/km²)": "densidade_demografica",
+            "Precipitação Média (mm)": "chuva_mm",
+        }
+        if df_muni_cluster["sensibilidade_chuva"].notna().any():
+            opcoes_box = {"Sensibilidade à Chuva (p.p.)": "sensibilidade_chuva", **opcoes_box}
+
+        var_box_label = st.selectbox(
+            "Distribuição por cluster (Boxplot):",
+            options=list(opcoes_box.keys()),
+            index=0,
+        )
+        var_box_col = opcoes_box[var_box_label]
+
+        fig_box = px.box(
+            df_muni_cluster,
+            x="cluster_nome",
+            y=var_box_col,
+            color="cluster_nome",
+            points=False,
+            labels={"cluster_nome": "Cluster", var_box_col: var_box_label},
+            title=f"{var_box_label} por Cluster",
+        )
+        fig_box.update_layout(
+            showlegend=False,
+            margin={"r": 10, "t": 65, "l": 10, "b": 10},
+            title={"y": 0.96, "yanchor": "top"},
+        )
+        st.plotly_chart(fig_box, use_container_width=True, config=PLOTLY_CONFIG)
+
+    with col_c2:
+        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+        metricas_perfil = {
+            "abstencao_media": "Abstenção",
+            "chuva_media": "Chuva",
+            "urbanizacao_media": "Urbanização",
+            "pib_pc_medio": "PIB per capita",
+            "alfabetizacao_media": "Alfabetização",
+            "densidade_media": "Densidade",
+        }
+        if resumo_clusters["sensibilidade_media"].notna().any():
+            metricas_perfil["sensibilidade_media"] = "Sensib. Chuva"
+
+        matriz = resumo_clusters.set_index("cluster_nome")[list(metricas_perfil.keys())].rename(
+            columns=metricas_perfil
+        )
+        # Padronização Z-score entre os clusters para comparar grandezas diferentes na mesma escala
+        desvios = matriz.std(ddof=0).replace(0, np.nan)
+        matriz_z = ((matriz - matriz.mean()) / desvios).fillna(0.0)
+
+        fig_heat = px.imshow(
+            matriz_z,
+            text_auto=".2f",
+            color_continuous_scale="RdBu_r",
+            zmin=-1.5,
+            zmax=1.5,
+            aspect="auto",
+            labels={"x": "Indicador", "y": "Cluster", "color": "Z-Score"},
+            title="Perfil Relativo dos Clusters (Z-Score das Médias)",
+        )
+        fig_heat.update_layout(
+            margin={"r": 10, "t": 65, "l": 10, "b": 10},
+            title={"y": 0.96, "yanchor": "top"},
+        )
+        st.plotly_chart(fig_heat, use_container_width=True, config=PLOTLY_CONFIG)
+
+# ------------------------------------------------------------------------------
+# ABA 4: TABELA E EXPORTAÇÃO
 # ------------------------------------------------------------------------------
 with aba_dados:
     busca_muni = st.text_input("Buscar município pelo nome (opcional):", placeholder="Ex.: São João del-Rei")
