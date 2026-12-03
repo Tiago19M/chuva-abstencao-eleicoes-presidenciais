@@ -1,10 +1,26 @@
-streamlit
-plotly
-pandas
-numpy
-pyarrow
-geopandas
-scikit-learn
-statsmodels
-matplotlib
-seaborn
+# Coleta
+geobr==2.1.1
+duckdb==1.5.6
+basedosdados==2.0.3
+xarray==2025.12.0
+cfgrib==0.9.15.1
+eccodes==2.50.1
+requests==2.32.4
+
+# Dados e análise
+geopandas==1.2.0
+pyarrow==23.0.1
+pandas==2.2.3
+numpy==2.4.6
+scipy==1.16.3
+statsmodels==0.15.0
+scikit-learn==1.6.1
+
+# Visualização e tabelas
+matplotlib==3.10.0
+seaborn==0.13.2
+jinja2==3.1.6
+
+#Específicas do dashboard
+streamlit==1.67.0
+plotly==5.24.1
